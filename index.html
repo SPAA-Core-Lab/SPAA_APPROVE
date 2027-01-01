@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-y51r9n6lTSqu+K01mDFDSS5YTOdkXj8hurpCK0LvmGw='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>SPAA मंजूरी</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 18px/1.6 system-ui, sans-serif; max-width: 38rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.4rem; }
+#facts { padding: 0; list-style: none; }
+#facts li { padding: .5rem 0; border-bottom: 1px solid #8886; overflow-wrap: anywhere; }
+button { font: inherit; font-weight: 600; width: 100%; padding: .9rem; margin: .6rem 0; border-radius: .6rem; border: 2px solid #1a5fb4; background: #1a5fb4; color: #fff; }
+button:disabled { opacity: .5; }
+textarea { width: 100%; height: 6rem; font: 13px monospace; box-sizing: border-box; }
+.note { border-left: 4px solid #c64600; padding-left: .8rem; }
+[hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1 id="title">SPAA मंजूरी</h1>
+<p id="msg" role="status">रुकिए...</p>
+<ul id="facts"></ul>
+<p class="note" id="warn" hidden>यह विवरण वही होना चाहिए जो आपने GitHub पर "देखें" में पढ़ा था। जरा भी फर्क हो तो मंजूरी न दें।</p>
+<button id="go" hidden></button>
+<textarea id="out" readonly hidden aria-label="Copy करने वाला text"></textarea>
+<button id="copy" hidden>Copy करें</button>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), enc = new TextEncoder();
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const un64 = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+const hex = async bytes => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(b => b.toString(16).padStart(2, "0")).join("");
+const say = t => { $("msg").textContent = t; };
+const line = t => { const li = document.createElement("li"); li.textContent = t; $("facts").append(li); };
+function result(text, hint) {
+  $("out").value = text; $("out").hidden = $("copy").hidden = false; $("go").hidden = true; say(hint);
+  $("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(text); } catch { $("out").select(); document.execCommand("copy"); }
+    $("copy").textContent = "Copy हो गया";
+  };
+}
+async function approve(data) {
+  const o = JSON.parse(new TextDecoder().decode(un64(data)));
+  const envelope = enc.encode(o.envelope), env = JSON.parse(o.envelope), plan = JSON.parse(o.plan);
+  if (await hex(enc.encode(o.plan)) !== env.plan_sha256) { say("यह link टूटा हुआ या बदला हुआ है। मंजूरी न दें।"); return; }
+  if (Date.now() / 1000 >= env.expires_at) { say("इस काम का समय निकल चुका है। Claude से नया text लें।"); return; }
+  line("उद्देश्य (Claude ने लिखा): " + plan.purpose);
+  line("Website: " + env.target);
+  line(plan.test_site ? "यह हमारी अपनी नकली test website है" : "ध्यान दें: यह असली website है");
+  line("अनुमति: " + env.permissions.map(p => p === "read" ? "केवल पढ़ना" : p).join(", "));
+  plan.steps.forEach((s, i) => line("कदम " + (i + 1) + ": " + (s.tool === "link_audit" ? "links की जाँच" : s.tool) + ", ज्यादा से ज्यादा " + s.max_requests + " requests"));
+  line("समय सीमा: हर कदम पर " + plan.max_seconds + " second");
+  line("मंजूरी कब तक: " + new Date(env.expires_at * 1000).toLocaleString("hi-IN", {timeZone: "Asia/Kolkata"}) + " (भारत समय)");
+  line("काम का नाम: " + env.task_id);
+  line("Code की पहचान: " + env.code_sha256.slice(0, 16));
+  line("नियमों की पहचान: " + env.policy_sha256.slice(0, 16));
+  $("warn").hidden = false; say("ध्यान से पढ़ें।");
+  const go = $("go"); go.textContent = "मंजूर है (उँगली या PIN)"; go.hidden = false;
+  go.onclick = async () => {
+    go.disabled = true;
+    try {
+      const c = await navigator.credentials.get({publicKey: {challenge: await crypto.subtle.digest("SHA-256", envelope), rpId: location.hostname, userVerification: "required", timeout: 120000}});
+      const r = c.response, text = b64(enc.encode(JSON.stringify({envelope: o.envelope, plan: o.plan,
+        assertion: {authenticatorData: b64(r.authenticatorData), clientDataJSON: b64(r.clientDataJSON), signature: b64(r.signature)}})));
+      result(text, "हस्ताक्षर हो गए। अब Copy करें और SPAA_TRUST के \"2 चलाएँ\" में paste करें। काम अभी शुरू नहीं हुआ है।");
+    } catch (e) { go.disabled = false; say("मंजूरी नहीं हुई (" + e.name + ")। कुछ नहीं बदला। दोबारा कोशिश कर सकते हैं।"); }
+  };
+}
+function register() {
+  $("title").textContent = "SPAA: फोन की passkey दर्ज करना"; say("यह केवल पहली बार, या recovery में करना है।");
+  const go = $("go"); go.textContent = "Passkey बनाएँ"; go.hidden = false;
+  go.onclick = async () => {
+    go.disabled = true;
+    try {
+      const c = await navigator.credentials.create({publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rp: {id: location.hostname, name: "SPAA"},
+        user: {id: crypto.getRandomValues(new Uint8Array(16)), name: "SPAA Owner", displayName: "SPAA Owner"},
+        pubKeyCredParams: [{type: "public-key", alg: -7}], authenticatorSelection: {residentKey: "required", userVerification: "required"}, attestation: "none"}});
+      const der = c.response.getPublicKey();
+      if (!der || c.response.getPublicKeyAlgorithm() !== -7) throw new Error("key type");
+      const pem = "-----BEGIN PUBLIC KEY-----\n" + btoa(String.fromCharCode(...new Uint8Array(der))).match(/.{1,64}/g).join("\n") + "\n-----END PUBLIC KEY-----\n";
+      const print = await hex(der); line("Fingerprint: " + print);
+      result(JSON.stringify({fingerprint: print, origin: location.origin, public_key_pem: pem, rp_id: location.hostname}),
+        "Passkey बन गई। इसका screenshot लें। नीचे का text राज नहीं है; Copy करके Claude को भेजें।");
+    } catch (e) { go.disabled = false; say("Passkey नहीं बनी (" + e.name + ")।"); }
+  };
+}
+if (window.top !== window.self) { document.body.replaceChildren(); }
+else if (!window.PublicKeyCredential) say("इस browser में passkey नहीं चलती। Chrome में खोलें।");
+else if (location.hash === "#register") register();
+else if (location.hash.length > 1) approve(location.hash.slice(1)).catch(() => { $("facts").replaceChildren(); say("यह link पूरा नहीं है। मंजूरी न दें।"); });
+else say("यहाँ सीधे कुछ नहीं करना है। SPAA_TRUST के \"1 देखें\" से मिला link खोलें।");
+</script>
+</body>
+</html>
