@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-y51r9n6lTSqu+K01mDFDSS5YTOdkXj8hurpCK0LvmGw='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-2GG2+w2ns7fdz7A6lhrKcXITUTaHMndyWcw6AKsIBlo='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>SPAA मंजूरी</title>
@@ -15,6 +15,7 @@ h1 { font-size: 1.4rem; }
 #facts li { padding: .5rem 0; border-bottom: 1px solid #8886; overflow-wrap: anywhere; }
 button { font: inherit; font-weight: 600; width: 100%; padding: .9rem; margin: .6rem 0; border-radius: .6rem; border: 2px solid #1a5fb4; background: #1a5fb4; color: #fff; }
 button:disabled { opacity: .5; }
+pre { font: 12px/1.5 monospace; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid #8886; padding: .6rem; }
 textarea { width: 100%; height: 6rem; font: 13px monospace; box-sizing: border-box; }
 .note { border-left: 4px solid #c64600; padding-left: .8rem; }
 [hidden] { display: none; }
@@ -24,6 +25,7 @@ textarea { width: 100%; height: 6rem; font: 13px monospace; box-sizing: border-b
 <h1 id="title">SPAA मंजूरी</h1>
 <p id="msg" role="status">रुकिए...</p>
 <ul id="facts"></ul>
+<pre id="raw" hidden></pre>
 <p class="note" id="warn" hidden>यह विवरण वही होना चाहिए जो आपने GitHub पर "देखें" में पढ़ा था। जरा भी फर्क हो तो मंजूरी न दें।</p>
 <button id="go" hidden></button>
 <textarea id="out" readonly hidden aria-label="Copy करने वाला text"></textarea>
@@ -52,19 +54,23 @@ async function approve(data) {
   line("Website: " + env.target);
   line(plan.test_site ? "यह हमारी अपनी नकली test website है" : "ध्यान दें: यह असली website है");
   line("अनुमति: " + env.permissions.map(p => p === "read" ? "केवल पढ़ना" : p).join(", "));
-  plan.steps.forEach((s, i) => line("कदम " + (i + 1) + ": " + (s.tool === "link_audit" ? "links की जाँच" : s.tool) + ", ज्यादा से ज्यादा " + s.max_requests + " requests"));
-  line("समय सीमा: हर कदम पर " + plan.max_seconds + " second");
+  plan.steps.forEach((s, i) => {
+    line("कदम " + (i + 1) + ": " + (s.tool === "link_audit" ? "links की जाँच" : s.tool) + ", ज्यादा से ज्यादा " + s.max_requests + " requests" + (s.inventory && s.inventory.length ? ", " + s.inventory.length + " पते सूची से" : ""));
+    if (s.scope) line("कदम " + (i + 1) + " में खुलने वाले हिस्से: " + (s.scope.length === 1 && s.scope[0] === "*" ? "चेतावनी: पूरी website" : s.scope.map(p => p === "/" ? "केवल home page" : p).join(", ")));
+  });
+  line((plan.test_site ? "समय सीमा: हर कदम पर " : "समय सीमा: पूरा काम और उसकी जाँच मिलाकर ") + plan.max_seconds + " second");
   line("मंजूरी कब तक: " + new Date(env.expires_at * 1000).toLocaleString("hi-IN", {timeZone: "Asia/Kolkata"}) + " (भारत समय)");
   line("काम का नाम: " + env.task_id);
   line("Code की पहचान: " + env.code_sha256.slice(0, 16));
   line("नियमों की पहचान: " + env.policy_sha256.slice(0, 16));
+  $("raw").textContent = "काम का पूरा मूल text:\n" + o.plan; $("raw").hidden = false;
   $("warn").hidden = false; say("ध्यान से पढ़ें।");
   const go = $("go"); go.textContent = "मंजूर है (उँगली या PIN)"; go.hidden = false;
   go.onclick = async () => {
     go.disabled = true;
     try {
       const c = await navigator.credentials.get({publicKey: {challenge: await crypto.subtle.digest("SHA-256", envelope), rpId: location.hostname, userVerification: "required", timeout: 120000}});
-      const r = c.response, text = b64(enc.encode(JSON.stringify({envelope: o.envelope, plan: o.plan,
+      const r = c.response, text = b64(enc.encode(JSON.stringify({task: await hex(envelope), seen: o.seen,
         assertion: {authenticatorData: b64(r.authenticatorData), clientDataJSON: b64(r.clientDataJSON), signature: b64(r.signature)}})));
       result(text, "हस्ताक्षर हो गए। अब Copy करें और SPAA_TRUST के \"2 चलाएँ\" में paste करें। काम अभी शुरू नहीं हुआ है।");
     } catch (e) { go.disabled = false; say("मंजूरी नहीं हुई (" + e.name + ")। कुछ नहीं बदला। दोबारा कोशिश कर सकते हैं।"); }
